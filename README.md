@@ -1,6 +1,6 @@
-# vsum — 视频总结 Skill
+# vsum — 视频下载 / 总结 / 配图 Skill
 
-一个 [Claude Code](https://docs.claude.com/en/docs/claude-code) skill：把视频转成逐字稿，再由 AI Agent 生成结构化总结 + 小红书风格配图。支持抖音 / B站 / 小红书 / 本地视频。
+一个 [Claude Code](https://docs.claude.com/en/docs/claude-code) skill，三件事可独立触发：**下载视频**、**视频转文字总结**、**生成小红书风格配图**。说「下载 url」「总结下 url」「把 url 做成图片」都行。支持抖音 / B站 / 小红书 / 本地视频。
 
 ## 特点
 
