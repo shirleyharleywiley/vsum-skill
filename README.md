@@ -1,0 +1,56 @@
+# vsum — 视频总结 Skill
+
+一个 [Claude Code](https://docs.claude.com/en/docs/claude-code) skill：把视频转成逐字稿，再由 AI Agent 生成结构化总结 + 小红书风格配图。支持抖音 / B站 / 小红书 / 本地视频。
+
+## 特点
+
+- **不绑定任何模型厂商**：脚本零 API 依赖，总结由调用方 Agent 自己生成，任何模型（Claude / GPT / Gemini / 本地模型……）都能用
+- **云端优先 + 本地兜底**：有 [Aident](https://aident.ai) → 全云端（TikHub 下载 / Gladia 转录 / Gemini 文生图），省本地算力；无 Aident → 退回本地 Whisper
+- **多平台**：抖音、B站、小红书、本地文件
+- **职责分离**：脚本做转录这件确定性硬工作，编排与理解交给 Agent
+
+## 三平台能力（实测）
+
+| 平台 | TikHub 下载 | Gladia 云端转录 | 说明 |
+|---|---|---|---|
+| 抖音 | ✅ 完整 mp4 | ✅ | 全云端，零本地 |
+| 小红书 | ✅ mp4 | ✅（有对白时） | 图文轮播无对白的视频不适用 |
+| B站 | ✅ DASH 音视频分离 | ❌ 服务端超时 | 需本地 ffmpeg 合并 + Whisper |
+| 本地文件 | — | — | 直接 Whisper |
+
+## 依赖
+
+- **有 Aident（推荐）**：抖音/小红书全云端，只需 `aident` 已登录（`aident --version` 可用）。B站仍需本地 ffmpeg。
+- **无 Aident**：`ffmpeg` + `openai-whisper`（`pip install openai-whisper`），且只能处理本地文件或已拿到的直链。
+
+不需要任何大模型 API Key。
+
+## 安装
+
+```bash
+git clone https://github.com/shirleyharleywiley/vsum-skill.git ~/.claude/skills/vsum
+```
+
+在 Claude Code 里说「总结这个视频」或 `/vsum <视频>` 即可触发。
+
+## 使用
+
+```
+/vsum /path/to/video.mp4
+/vsum "https://www.douyin.com/video/xxx"
+/vsum "https://www.bilibili.com/video/BVxxxx"
+```
+
+完整工作流（Agent 编排 TikHub/Gladia/Gemini 的命令模板、总结模板、文生图配色）见 [SKILL.md](SKILL.md)。
+
+## 工作流
+
+```
+① 获取视频 + 转录   有Aident→TikHub下载+Gladia云端转录；无→本地Whisper
+② Agent 生成总结    读逐字稿→按类型(商业/科普/攻略)选模板→总结.md
+③ Agent 生成配图    Gemini 文生图 → 小红书风格卡片.jpg
+```
+
+## License
+
+MIT
