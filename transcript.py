@@ -400,6 +400,8 @@ def get_platform_from_url(url: str) -> str:
         return 'bilibili'
     elif 'xiaohongshu.com' in url or 'xhslink.com' in url:
         return 'xhs'
+    elif 'weixin.qq.com' in url or 'channels.weixin.qq.com' in url:
+        return 'wxsp'
     return 'unknown'
 
 
@@ -625,9 +627,14 @@ def main():
 
     if is_url(args.input):
         print(f"[输入] 检测到 URL: {args.input}")
-        print("[提示] 平台 URL（抖音/B站/小红书）下载已改由 Agent 经 aident(TikHub) 编排。")
-        print("       请按 SKILL.md 工作流：aident tikhub 取直链 → aident gladia 云端转录，")
-        print("       或把直链用 --direct-url 传给本脚本做本地转录。")
+        if get_platform_from_url(args.input) == 'wxsp':
+            print("[提示] 视频号不走 TikHub/Aident。请按 SKILL.md「视频号」小节：")
+            print("       python3 ~/.claude/skills/vsum/sph_resolve.py <url> 拿直链 → 喂 aident gladia 云端转录，")
+            print("       或把直链用 --direct-url 传给本脚本做本地转录。")
+        else:
+            print("[提示] 平台 URL（抖音/B站/小红书）下载已改由 Agent 经 aident(TikHub) 编排。")
+            print("       请按 SKILL.md 工作流：aident tikhub 取直链 → aident gladia 云端转录，")
+            print("       或把直链用 --direct-url 传给本脚本做本地转录。")
         print(f"       例: transcript.py --direct-url \"<直链>\" -t \"<标题>\"")
         return 1
     else:

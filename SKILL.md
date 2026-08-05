@@ -1,7 +1,7 @@
 ---
 name: vsum
-version: 4.1.0
-description: "视频工具（抖音/B站/小红书/本地文件）：下载视频、把视频转成文字总结、生成小红书风格配图。说「下载 url」「总结下 url」「把 url 做成图片」都能触发，三件事可独立做。经 Aident 云端编排（TikHub 下载 / Gladia 转录 / Gemini 文生图），无 Aident 时退回本地 Whisper。不绑定任何模型厂商。"
+version: 4.2.0
+description: "视频工具（抖音/B站/小红书/视频号/本地文件）：下载视频、把视频转成文字总结、生成小红书风格配图。说「下载 url」「总结下 url」「把 url 做成图片」都能触发，三件事可独立做。抖音/小红书云端Gladia转录，视频号/B站/本地走Whisper，文生图用Gemini。无Aident时退回本地Whisper。不绑定任何模型厂商。"
 metadata:
   requires:
     bins: ["ffmpeg", "python3"]
@@ -15,19 +15,22 @@ metadata:
 
 ## 能力边界（实测坐实）
 
-| 平台 | TikHub 取直链 | Gladia 云端转录 | 说明 |
+| 平台 | 取直链方式 | Gladia 云端转录 | 说明 |
 |---|---|---|---|
-| 抖音 | ✅ 完整 mp4 | ✅ | 全程云端，零本地 |
-| 小红书 | ✅ mp4 | ✅（有对白时） | 图文轮播无对白的视频不适用 |
-| B站 | ✅ DASH 音视频分离 | ❌ 服务端超时 | 必须本地 ffmpeg 合并 + 本地 Whisper |
+| 抖音 | TikHub | ✅ | 全程云端，零本地 |
+| 小红书 | TikHub | ✅（有对白时） | 图文轮播无对白的视频不适用 |
+| 视频号 | 本地 sph_resolve.py（元宝换 token → 微信取直链） | ❌ 海外拉不到 CDN | 直链明文 MP4，本地 curl 可下；Gladia 拉不到 finder.video.qq.com，须本地下载+Whisper |
+| B站 | TikHub | ❌ 服务端超时 | DASH 音视频分离，必须本地 ffmpeg 合并 + 本地 Whisper |
 | 本地文件 | — | — | 直接本地 Whisper |
 
 > 关键：B站是 DASH 格式（音视频分离），Gladia 拉不动，必须本地 ffmpeg 合并后再用本地 Whisper 转录。
+> 视频号不走 TikHub / Aident，走本机 `sph_resolve.py`（见下「视频号」小节），无需腾讯云。
 
 ## 依赖
 
 - **有 Aident（推荐）**：抖音/小红书全云端，零本地算力。只需 Aident 已登录（`aident --version` 可用）。B站仍需本地 ffmpeg。
 - **无 Aident**：需 `ffmpeg` + `openai-whisper`（`pip install openai-whisper`），且只能处理本地视频文件或已拿到的直链。
+- **视频号**：与 Aident 无关，走本机 `sph_resolve.py`（元宝换 token → 微信取直链）。凭证（元宝 cookie + 会话头）存本机 `.yuanbao_creds.json`（已 gitignore），cookie 会过期（见故障排除）。首次需抓一次元宝 cURL 跑 `--init`。
 
 不需要任何大模型 API Key。
 
@@ -49,7 +52,14 @@ metadata:
 
 ```bash
 aident --version 2>/dev/null && echo "有Aident"      # 是否有云端能力
-python3 -c "import whisper" 2>/dev/null && echo "有Whisper"  # 是否有本地转录
+# 探测 whisper：PATH 里的 python3 可能没激活 conda（误判无 whisper），遍历常见解释器找装了 whisper 的
+WHISPER_PY=""
+for PY in "$HOME/anaconda3/bin/python" "$HOME/miniconda3/bin/python" /opt/homebrew/bin/python3 /usr/local/bin/python3 python3; do
+  command -v "$PY" >/dev/null 2>&1 || continue
+  "$PY" -c "import whisper" 2>/dev/null && { WHISPER_PY="$(command -v "$PY")"; break; }
+done
+[ -n "$WHISPER_PY" ] && echo "有Whisper（路径 $WHISPER_PY）" || echo "无Whisper"
+# ⚠️ 下面所有 transcript.py 调用里的 $WHISPER_PY，替换为本步探测到的实际路径（本机 /Users/mac/anaconda3/bin/python）
 ffmpeg -version 2>/dev/null | head -1                # 是否有ffmpeg
 ```
 
@@ -85,6 +95,32 @@ aident capabilities execute --name "api:tikhub_api:xiaohongshu_app_v2" \
 
 > ⚠️ 若 Gladia 返回空（utterances=0），多半是该视频**无对白**（图文轮播+配乐），本 skill 不适用，请如实告知用户。
 
+#### 🎥 视频号（本地解析；转录须本地 Whisper）
+
+> 视频号不走 TikHub / Aident，走**本机** `sph_resolve.py`：腾讯元宝换 token → 微信 `get_feed_info` 取明文直链（复用 `视频号下载器` 的解析逻辑，但**无需腾讯云**）。凭证（元宝 cookie + 会话头）存本机 `.yuanbao_creds.json`（已 gitignore），cookie 过期重抓一条 cURL 跑 `--init` 即可。
+
+```bash
+# (0) 首次或 cookie 过期：抓元宝 cURL 后生成本地凭证（一次性）
+#     Chrome 登录 yuanbao.tencent.com → F12 Network（勾 Preserve log）→ 在元宝对话框发一个视频号链接
+#     → 找 get_parse_result 请求 → 右键 Copy as cURL(bash) 存 curl.txt
+python3 ~/.claude/skills/vsum/sph_resolve.py --init <curl.txt>
+# → 写入 .yuanbao_creds.json
+
+# (1) 本地解析拿直链（stdout 输出 JSON：videoUrl/h264Url/title/author）
+python3 ~/.claude/skills/vsum/sph_resolve.py "<视频号分享链接，如 https://weixin.qq.com/sph/xxx>"
+# → 取 videoUrl（优先 h264Url，标准 H.264 兼容性好）；顺带 title、author
+# → 失败「元宝解析失败 / 未返回 playable_url」= cookie 过期，回第(0)步重抓
+```
+
+```bash
+# (2) 本地下载 + 本地 Whisper 转录
+# ⚠️ 实测：Gladia 海外服务器拉不到 finder.video.qq.com（fetch failed），
+#    视频号不能走云端转录，必须本地下载 + 本地 Whisper（与 B站同等处境）。
+curl -s -o "/tmp/sph.mp4" "<直链>"
+# 用第 0 步探测到的 $WHISPER_PY 跑（视频号直链本地已下载）：
+$WHISPER_PY ~/.claude/skills/vsum/transcript.py "/tmp/sph.mp4" -t "<标题>" -s "视频号"
+```
+
 #### 📺 B站（需本地 ffmpeg + Whisper）
 
 ```bash
@@ -104,16 +140,16 @@ curl -s -H "Referer: https://www.bilibili.com" -o /tmp/a.m4s "<audio_url>"
 ffmpeg -y -i /tmp/v.m4s -i /tmp/a.m4s -c copy "<标题>.mp4"
 
 # (4) 本地 Whisper 转录
-~/.claude/skills/vsum/transcript.py "<标题>.mp4" -t "<标题>" -s "B站"
+$WHISPER_PY ~/.claude/skills/vsum/transcript.py "<标题>.mp4" -t "<标题>" -s "B站"
 # → 打印逐字稿路径
 ```
 
 #### 📁 本地文件 / 无 Aident（本地兜底）
 
 ```bash
-~/.claude/skills/vsum/transcript.py "<视频路径>" [-t "标题"] [-o "输出目录"]
+$WHISPER_PY ~/.claude/skills/vsum/transcript.py "<视频路径>" [-t "标题"] [-o "输出目录"]
 # 或 Agent 已拿到直链：
-~/.claude/skills/vsum/transcript.py --direct-url "<直链>" -t "<标题>"
+$WHISPER_PY ~/.claude/skills/vsum/transcript.py --direct-url "<直链>" -t "<标题>"
 ```
 
 转录完成后，脚本会打印逐字稿绝对路径，形如：
@@ -253,6 +289,8 @@ ALL Chinese characters MUST be rendered correctly and legibly.
 - **Gladia 转录空**：多半是视频无对白（图文轮播），本 skill 不适用
 - **B站 Gladia 超时**：正常，B站必须走本地 ffmpeg 合并 + Whisper
 - **小红书视频本地下载失败**：正常（CDN 拒本地），但 Gladia 能转录，不必下载
+- **视频号解析报「元宝解析失败 / 未返回 playable_url」**：本机 `.yuanbao_creds.json` 里的元宝 cookie 过期。重抓：Chrome 登录 yuanbao.tencent.com → F12 Network（勾 Preserve log）→ 在元宝对话框发一个视频号链接 → 找 `get_parse_result` 请求 → 右键 Copy as cURL(bash) 存 `curl.txt` → 跑 `python3 ~/.claude/skills/vsum/sph_resolve.py --init curl.txt` 更新凭证。
+- **视频号解析报错 / 连不上**：确认本机能访问 yuanbao.tencent.com（国内域名，一般直连可达）。视频号直链有时效，解析后立即转录/下载，别存着链接过会儿再下。
 
 ---
 
